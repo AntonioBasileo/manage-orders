@@ -134,6 +134,23 @@ Note operative:
 - Non è richiesto uno Schema Registry: chiavi testuali e valori JSON (campi in `snake_case`).
 - Il riprocessing non ha un lock distribuito: con più repliche dell'applicazione lo stesso record potrebbe essere elaborato due volte.
 
+## 🔐 Sicurezza delle connessioni
+
+### Kafka
+L'autenticazione verso il broker è SASL su TLS (`SASL_SSL`, `SCRAM-SHA-512`), comune a consumer, producer e admin e configurata in `spring.kafka.properties`.
+
+| Variabile d'ambiente | Default | Uso |
+|---|---|---|
+| `KAFKA_USR` | `manage_orders_user` | utenza del broker |
+| `KAFKA_PWD` | nessuno | password, obbligatoria con `SASL_SSL`; non può contenere `"` o `\` |
+| `KAFKA_SECURITY_PROTOCOL` | `SASL_SSL` | `PLAINTEXT` per un broker senza TLS, ad esempio in locale |
+| `KAFKA_SASL_MECHANISM` | `SCRAM-SHA-512` | meccanismo SASL |
+
+Il broker deve esporre un listener `SASL_SSL` (porta da indicare in `SPRING_KAFKA_BOOTSTRAP_SERVERS`) e avere l'utenza SCRAM, con i permessi sui topic di ingresso, retry e DLT e sul consumer group. Senza, l'avvio fallisce con `Could not configure topics`. Se il certificato del broker non è firmato da una CA nota alla JVM, vanno impostati `SPRING_KAFKA_SSL_TRUST_STORE_LOCATION` (es. `file:/certs/truststore.p12`) e `SPRING_KAFKA_SSL_TRUST_STORE_PASSWORD`.
+
+### MySQL
+La connessione usa `sslMode=${DB_SSL_MODE:REQUIRED}`: il traffico è cifrato e l'avvio fallisce se il server non offre TLS. `REQUIRED` non verifica il certificato: per farlo si imposta `DB_SSL_MODE=VERIFY_IDENTITY` e si fornisce la CA, aggiungendo i parametri del truststore di Connector/J a `SPRING_DATASOURCE_URL`.
+
 ## 🚦 Guida all'avvio
 
 ### Prerequisiti
@@ -141,7 +158,7 @@ Note operative:
 - Maven 3.9+ o utilizzo del wrapper `./mvnw`.
 - Java 25 installato.
 - Libreria `it.auth.security:auth-security-starter:0.0.4-SNAPSHOT` nel repository Maven locale.
-- Le variabili d'ambiente `DB_PASSWORD` e `JWT_SECRET` (proprietà `jwt.secret`).
+- Le variabili d'ambiente `DB_PASSWORD`, `JWT_SECRET` (proprietà `jwt.secret`) e `KAFKA_PWD` (vedi [Sicurezza delle connessioni](#-sicurezza-delle-connessioni)).
 
 ### Build
 
@@ -150,7 +167,7 @@ mvn clean package
 docker build -t manage-orders-app:latest .
 ```
 
-L'immagine Docker parte da `eclipse-temurin:25-jdk-noble`.
+L'immagine Docker parte da `eclipse-temurin:25-jdk-noble` ed esegue l'applicazione come utente non root (UID e GID `10001`).
 - Postman o un altro client HTTP per testare le API.
 
 ### Pipeline CI/CD con GitLab
@@ -173,7 +190,7 @@ I runner GitLab sono configurati per eseguire i job della pipeline in ambienti c
 
 Tutte le API dell'applicazione (eccetto quelle di registrazione e login) sono protette tramite **JSON Web Token (JWT)**. Per testare le funzionalità, segui questa procedura:
 
-1. **Registrazione:** crea un nuovo account con una richiesta POST a `/auth/register-user`, con il JSON contenente `username` e `password`. Il ruolo assegnato è sempre `ROLE_USER`; un eventuale campo `role` viene ignorato. Uno username già in uso restituisce `409 Conflict`.
+1. **Registrazione:** crea un nuovo account con una richiesta POST a `/auth/register-user`, con il JSON contenente `username` e `password`. La password può essere lunga al massimo 72 byte (limite di BCrypt), altrimenti la risposta è `400 Bad Request`. Il ruolo assegnato è sempre `ROLE_USER`; un eventuale campo `role` viene ignorato. Uno username già in uso restituisce `409 Conflict`.
 2. **Login:** Ottieni il token inviando una richiesta GET a `/auth/login` con le medesime credenziali. Il sistema restituirà un JSON contenente il campo `token`.
 3. **Autorizzazione:** Copia il token ricevuto e inseriscilo nell'header di ogni richiesta successiva utilizzando la chiave `Authorization` e il prefisso `Bearer ` (es. `Authorization: Bearer <tuo_token_qui>`).
 

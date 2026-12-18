@@ -18,9 +18,12 @@ import org.apache.kafka.clients.producer.ProducerConfig;
 import org.apache.kafka.common.serialization.ByteArraySerializer;
 import org.apache.kafka.common.serialization.StringSerializer;
 import org.junit.jupiter.api.Test;
+import org.junit.jupiter.api.extension.ExtendWith;
 import org.springframework.beans.factory.annotation.Autowired;
 import org.springframework.boot.health.contributor.Status;
 import org.springframework.boot.test.context.SpringBootTest;
+import org.springframework.boot.test.system.CapturedOutput;
+import org.springframework.boot.test.system.OutputCaptureExtension;
 import org.springframework.boot.test.web.server.LocalServerPort;
 import org.springframework.dao.DataIntegrityViolationException;
 import org.springframework.dao.DataAccessResourceFailureException;
@@ -83,10 +86,13 @@ import static org.mockito.Mockito.verify;
         // tabelle create dal changelog di produzione; Hibernate controlla solo che corrispondano alle entità
         "spring.jpa.properties.hibernate.hbm2ddl.auto=validate",
         "manage-orders.db.schema=PUBLIC",
+        // il broker embedded non ha TLS né SASL
+        "KAFKA_SECURITY_PROTOCOL=PLAINTEXT",
         // chiave fittizia, valida solo per questo contesto di test
         "jwt.secret=dGVzdC1vbmx5LWp3dC1zaWduaW5nLWtleS1ub3QtYS1yZWFsLXNlY3JldC0wMTIzNDU2Nzg5"
 })
 @EmbeddedKafka(partitions = 1, topics = "topic-orders")
+@ExtendWith(OutputCaptureExtension.class)
 class KafkaOrderFlowIntegrationTest {
 
     private static final String TOPIC = "topic-orders";
@@ -388,6 +394,32 @@ class KafkaOrderFlowIntegrationTest {
             assertThat(List.of(first.get(TIMEOUT.toSeconds(), TimeUnit.SECONDS),
                     second.get(TIMEOUT.toSeconds(), TimeUnit.SECONDS))).containsExactlyInAnyOrder(200, 409);
         }
+    }
+
+    @Test
+    void shouldAnswerBadRequestToATooLongPasswordWithoutLoggingIt(CapturedOutput output) throws Exception {
+        String username = "api-" + id();
+        String password = "s3gret\u00e8".repeat(10);
+
+        var response = register(username, password, null);
+
+        assertThat(response.statusCode()).isEqualTo(400);
+        assertThat(response.body()).doesNotContain("s3gret");
+        assertThat(userRepository.existsById(username)).isFalse();
+        assertThat(output.getAll()).doesNotContain("s3gret");
+    }
+
+    @Test
+    void shouldAcceptA72BytePasswordAndRefuseALongerOneAtLogin() throws Exception {
+        String username = "api-" + id();
+        String password = "\u00e8".repeat(36);
+
+        assertThat(register(username, password, null).statusCode()).isEqualTo(200);
+
+        assertThat(login(username, password)).isNotNull();
+        var wrong = call("GET", "/auth/login",
+                "{\"username\":\"" + username + "\",\"password\":\"" + "x".repeat(100) + "\"}", null);
+        assertThat(wrong.statusCode()).isBetween(400, 499);
     }
 
     @Test

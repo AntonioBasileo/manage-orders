@@ -6,6 +6,12 @@ spring:
   kafka:
     bootstrap-servers: "localhost:9092"
     topics: "topic-orders"
+    properties:
+      # autenticazione verso il broker, comune a consumer, producer e admin. La password non ha
+      # default: va fornita con KAFKA_PWD
+      '[security.protocol]': ${KAFKA_SECURITY_PROTOCOL:SASL_SSL}
+      '[sasl.mechanism]': ${KAFKA_SASL_MECHANISM:SCRAM-SHA-512}
+      '[sasl.jaas.config]': org.apache.kafka.common.security.scram.ScramLoginModule required username="${KAFKA_USR:manage_orders_user}" password="${KAFKA_PWD:}";
     admin:
       # all'avvio l'admin crea i topic di retry e DLT: se il broker non risponde l'avvio fallisce
       fail-fast: true
@@ -56,7 +62,7 @@ spring:
     username: manage_orders_user
     password: ${DB_PASSWORD}
     driver-class-name: com.mysql.cj.jdbc.Driver
-    url: jdbc:mysql://db-service.general.svc.cluster.local:3306/manage-orders?allowPublicKeyRetrieval=true&useSSL=false
+    url: jdbc:mysql://db-service.general.svc.cluster.local:3306/manage-orders?sslMode=${DB_SSL_MODE:REQUIRED}
   jpa:
     properties:
       hibernate:
