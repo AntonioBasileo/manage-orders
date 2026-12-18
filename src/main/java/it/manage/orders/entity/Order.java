@@ -14,7 +14,8 @@ import java.util.Set;
 @Getter
 @Setter
 @NoArgsConstructor
-@Table(name = "orders")
+@Table(name = "orders",
+        uniqueConstraints = @UniqueConstraint(name = "uk_orders_order_key", columnNames = "order_key"))
 public class Order {
 
     @Id
@@ -32,6 +33,10 @@ public class Order {
     @JoinColumn(name = "user_id")
     @ManyToOne(fetch = FetchType.LAZY)
     private ManageOrdersUser manageOrdersUser;
+
+    /** Chiave del messaggio Kafka che ha generato l'ordine: impedisce di salvarlo due volte. */
+    @Column(name = "order_key")
+    private String orderKey;
 
     private String status;
 

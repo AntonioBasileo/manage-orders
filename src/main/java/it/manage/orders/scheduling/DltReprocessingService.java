@@ -1,13 +1,8 @@
 package it.manage.orders.scheduling;
 
-import com.fasterxml.jackson.databind.ObjectMapper;
-import it.manage.orders.consumer.CustomKafkaListener;
-import it.manage.orders.dto.OrderDTO;
 import it.manage.orders.entity.ManageOrdersDeadLetter;
-import it.manage.orders.mapper.OrderMapper;
 import it.manage.orders.repository.DeadLetterRepository;
-import it.manage.orders.repository.OrderRepository;
-import it.manage.orders.repository.ProductRepository;
+import it.manage.orders.service.DeadLetterService;
 import it.manage.orders.utility.DltPayloadUtils;
 import lombok.RequiredArgsConstructor;
 import lombok.extern.slf4j.Slf4j;
@@ -15,18 +10,14 @@ import org.springframework.beans.factory.annotation.Value;
 import org.springframework.data.domain.PageRequest;
 import org.springframework.scheduling.annotation.Scheduled;
 import org.springframework.stereotype.Service;
-import org.springframework.transaction.annotation.Transactional;
 
 import java.util.List;
 
 /**
  * Servizio applicativo che riprocessa periodicamente i messaggi finiti in dead letter e salvati su database.
  * <p>
- * Il servizio lavora sui record della tabella {@code t_manage_orders_dead_letter},
- * popolata dal consumer principale quando un messaggio viene instradato sulla DLT e gestito
- * dal relativo {@code @DltHandler}. Il payload persistito viene letto come JSON e ricostruito
- * in un {@link OrderDTO}, quindi rielaborato come se fosse un messaggio ricevuto correttamente
- * dal flusso principale.
+ * Il servizio lavora sui record della tabella {@code manage_orders_dead_letter},
+ * popolata dal DLT handler del consumer principale.
  * <p>
  * La selezione dei record da trattare avviene secondo questi criteri:
  * <ul>
@@ -35,10 +26,8 @@ import java.util.List;
  *   <li>Il numero massimo di record per singola esecuzione è limitato da property.</li>
  * </ul>
  * <p>
- * Il job è schedulato a intervallo fisso e viene eseguito in transazione: le modifiche allo
- * stato dei record JPA caricati dal repository vengono quindi persistite automaticamente a fine
- * esecuzione tramite dirty checking. In caso di successo il record viene marcato come processato;
- * in caso di errore viene incrementato il contatore dei retry e viene memorizzato l'ultimo errore.
+ * Il job è schedulato a intervallo fisso e non è transazionale: ogni record viene elaborato in una
+ * transazione indipendente, così il fallimento di uno non annulla l'esito degli altri.
  * <p>
  * Proprietà configurabili principali:
  * <ul>
@@ -54,12 +43,8 @@ import java.util.List;
 @RequiredArgsConstructor
 public class DltReprocessingService {
 
-    private final ObjectMapper objectMapper;
     private final DeadLetterRepository deadLetterRepository;
-    private final OrderMapper orderMapper;
-    private final OrderRepository orderRepository;
-    private final ProductRepository productRepository;
-    private final CustomKafkaListener customKafkaListener;
+    private final DeadLetterService deadLetterService;
 
     @Value("${spring.kafka.dlt.reprocessing.max-per-run:100}")
     private int maxPerRun;
@@ -79,13 +64,10 @@ public class DltReprocessingService {
      * A ogni run:
      * <ol>
      *   <li>Estrae dal database un batch di record non processati con {@code retryCount < maxAttempts};</li>
-     *   <li>Deserializza il contenuto JSON in {@link OrderDTO};</li>
-     *   <li>Invoca il processo di business;</li>
-     *   <li>Se l'elaborazione va a buon fine, marca il record come processato e pulisce l'ultimo errore;</li>
-     *   <li>Se l'elaborazione fallisce, incrementa il contatore dei tentativi e salva il messaggio di errore.</li>
+     *   <li>Affida ciascun record a {@link DeadLetterService#reprocess}, in una transazione propria;</li>
+     *   <li>In caso di errore registra l'esito con {@link DeadLetterService#registerFailure}.</li>
      * </ol>
      */
-    @Transactional
     @Scheduled(fixedDelayString = "${spring.kafka.dlt.reprocessing.interval-ms:600000}",
             initialDelayString = "${spring.kafka.dlt.reprocessing.initial-delay-ms:300000}")
     public void reprocessPendingMessages() {
@@ -100,30 +82,26 @@ public class DltReprocessingService {
 
         log.info("DLT reprocessing: trovati {} messaggi da riprocessare.", pending.size());
 
-        for (ManageOrdersDeadLetter dl : pending) {
-            try {
-                String normalizedPayload = DltPayloadUtils.normalizeDltPayload(
-                        DltPayloadUtils.unescapeIfDoubleEncoded(dl.getDeadLetterMessage()));
-                dl.setDeadLetterMessage(normalizedPayload);
+        pending.forEach(dl -> reprocess(dl.getId()));
+    }
 
-                OrderDTO dto = objectMapper.readValue(normalizedPayload, OrderDTO.class);
-                log.info("DLT record id={} in attesa di essere riprocessato.", dl.getId());
+    // Un record che fallisce, anche nella registrazione dell'esito, non deve interrompere i successivi
+    private void reprocess(Long id) {
+        try {
+            deadLetterService.reprocess(id);
+            log.info("DLT record id={} riprocessato con successo.", id);
+        } catch (Exception e) {
+            log.error("DLT record id={} fallito: {}", id, DltPayloadUtils.sanitizePersistableText(e.getMessage()));
+            registerFailure(id, e);
+        }
+    }
 
-                customKafkaListener.toEntityOrder(dto, orderMapper, productRepository, orderRepository);
-
-                dl.setProcessed(true);
-                dl.setLastReprocessingError(null);
-                log.info("DLT record id={} riprocessato con successo.", dl.getId());
-            } catch (Exception e) {
-                int newCount = dl.getRetryCount() + 1;
-
-                dl.setRetryCount(newCount);
-                dl.setLastReprocessingError(DltPayloadUtils.sanitizePersistableText(e.getMessage()));
-                dl.setExceptionClass(DltPayloadUtils.sanitizePersistableText(e.getClass().getName()));
-
-                log.error("DLT record id={} fallito al tentativo {}/{}: {}",
-                        dl.getId(), newCount, maxAttempts, DltPayloadUtils.sanitizePersistableText(e.getMessage()));
-            }
+    // La transazione del tentativo è già annullata: l'esito viene scritto in una nuova
+    private void registerFailure(Long id, Exception cause) {
+        try {
+            deadLetterService.registerFailure(id, cause);
+        } catch (Exception e) {
+            log.error("DLT record id={}: impossibile registrare l'esito del tentativo.", id, e);
         }
     }
 }

@@ -1,4 +1,4 @@
-package it.manage.orders.config;
+package it.manage.orders.config.database;
 
 import com.zaxxer.hikari.HikariDataSource;
 import org.springframework.beans.factory.annotation.Qualifier;

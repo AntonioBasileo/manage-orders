@@ -10,4 +10,6 @@ import java.util.List;
 public interface OrderRepository extends JpaRepository<Order, Long> {
 
     List<Order> findByManageOrdersUserUsername(String userId);
+
+    boolean existsByOrderKey(String orderKey);
 }

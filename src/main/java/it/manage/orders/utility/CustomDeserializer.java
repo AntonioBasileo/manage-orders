@@ -28,7 +28,7 @@ public class CustomDeserializer implements Deserializer<OrderDTO> {
         try {
             return data == null ? null : objectMapper.readValue(new String(data, StandardCharsets.UTF_8), OrderDTO.class);
         } catch (Exception e) {
-            throw new SerializationException("Error when deserializing byte[] to Order");
+            throw new SerializationException("Error when deserializing byte[] to Order", e);
         }
     }
 

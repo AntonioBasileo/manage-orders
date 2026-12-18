@@ -1,8 +1,7 @@
-package it.manage.orders.consumer;
+package it.manage.orders.health;
 
 import lombok.RequiredArgsConstructor;
 import lombok.extern.slf4j.Slf4j;
-import org.springframework.beans.factory.annotation.Autowired;
 import org.springframework.boot.health.contributor.AbstractHealthIndicator;
 import org.springframework.boot.health.contributor.Health;
 import org.springframework.boot.health.contributor.Status;
@@ -21,12 +20,8 @@ public class KafkaListenerContainerHealthIndicator extends AbstractHealthIndicat
   @Override
   protected void doHealthCheck(Health.Builder builder) {
     log.debug("doHealthCheck({})", builder);
-    var running = true;
-
-    for (MessageListenerContainer messageListenerContainer :
-        this.kafkaListenerEndpointRegistry.getAllListenerContainers()) {
-      if (!messageListenerContainer.isRunning()) running = false;
-    }
+    boolean running = this.kafkaListenerEndpointRegistry.getAllListenerContainers().stream()
+        .allMatch(MessageListenerContainer::isRunning);
 
     builder.status(running ? Status.UP : Status.DOWN);
   }

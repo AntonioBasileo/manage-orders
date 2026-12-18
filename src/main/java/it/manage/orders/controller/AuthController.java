@@ -2,12 +2,16 @@ package it.manage.orders.controller;
 
 import it.auth.security.starter.service.AuthService;
 import it.auth.security.core.dto.LoginRequestDTO;
-import it.auth.security.core.dto.RegisterRequestDTO;
+import it.manage.orders.dto.RegisterUserDTO;
+import it.manage.orders.service.UserService;
 import jakarta.validation.Valid;
 import lombok.RequiredArgsConstructor;
+import org.springframework.dao.DataIntegrityViolationException;
+import org.springframework.http.HttpStatus;
 import org.springframework.http.ResponseEntity;
 import org.springframework.lang.Contract;
 import org.springframework.web.bind.annotation.*;
+import org.springframework.web.server.ResponseStatusException;
 
 import java.util.Map;
 
@@ -17,6 +21,7 @@ import java.util.Map;
 public class AuthController {
 
     private final AuthService authService;
+    private final UserService userService;
 
 
     @Contract(value = "null -> fail; !null -> !null")
@@ -27,7 +32,12 @@ public class AuthController {
 
     @Contract(value = "null -> fail; !null -> !null")
     @PostMapping(value = "/register-user", consumes = "application/json", produces = "application/text")
-    public ResponseEntity<String> register(@RequestBody @Valid RegisterRequestDTO userData) {
-        return ResponseEntity.ok(authService.registerUser(userData));
+    public ResponseEntity<String> register(@RequestBody @Valid RegisterUserDTO userData) {
+        try {
+            return ResponseEntity.ok(userService.registerUser(userData));
+        } catch (DataIntegrityViolationException e) {
+            // due registrazioni concorrenti dello stesso username: la seconda insert viola la chiave
+            throw new ResponseStatusException(HttpStatus.CONFLICT, "Username already in use", e);
+        }
     }
 }
