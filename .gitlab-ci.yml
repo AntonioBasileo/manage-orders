@@ -32,7 +32,7 @@ deploy:
   script:
     - echo "-- 🏗️️ Deploy su Kubernetes ---"
     - kubectl config use-context docker-desktop
-    - cd /Users/antoniobasileo/progetti/kube-config
+    - cd /Users/antoniobasileo/progetti/progetti_personali/kube-config
     - ./scripts/clean.sh manage-orders
     - echo "--- Sleep 120 secondi ---"
     - sleep 120
